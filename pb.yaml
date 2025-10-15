@@ -1,0 +1,184 @@
+---
+- name: Setup Arch Linux dev environment
+  hosts: localhost
+  become: true
+  vars:
+    nvm_version: "v0.40.3"
+    node_version: "22.20.0"
+    sdkman_dir: "{{ ansible_env.HOME }}/.sdkman"
+    pnpm_home: "{{ ansible_env.HOME }}/.local/share/pnpm"
+
+  tasks:
+
+    - name: Update package database
+      pacman:
+        update_cache: yes
+        upgrade: yes
+
+    - name: Install required base packages
+      pacman:
+        name:
+          - fastfetch
+          - tmux
+          - glow
+          - zip
+          - unzip
+          - vlc
+          - ffmpeg
+        state: present
+
+    - name: Install git and base-devel for yay
+      pacman:
+        name:
+          - git
+          - base-devel
+        state: present
+
+    - name: Clone yay AUR
+      git:
+        repo: https://aur.archlinux.org/yay.git
+        dest: "{{ ansible_env.HOME }}/yay"
+        update: yes
+
+    - name: Build and install yay
+      command: makepkg -si
+      args:
+        chdir: "{{ ansible_env.HOME }}/yay"
+      become: false
+
+    - name: Install common apps via yay
+      become: false
+      yay:
+        name:
+          - visual-studio-code-bin
+          - zen-browser-bin
+          - github-cli
+          - lazydocker
+          - btop
+          - python
+          - python-pip
+          - python-virtualenv
+          - ncdu
+          - fzf
+          - ripgrep
+          - fd
+          - bat
+          - exa
+        state: present
+
+    - name: Install Docker
+      pacman:
+        name:
+          - docker
+          - docker-compose
+        state: present
+
+    - name: Add user to docker group
+      user:
+        name: "{{ ansible_env.USER }}"
+        groups: docker
+        append: yes
+
+    - name: Ensure docker group changes take effect
+      shell: newgrp docker
+      become: false
+      ignore_errors: true
+
+    - name: Install Zsh
+      pacman:
+        name: zsh
+        state: present
+
+    - name: Install Oh My Zsh
+      shell: sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+      args:
+        creates: "{{ ansible_env.HOME }}/.oh-my-zsh"
+      become: false
+
+    - name: Set Zsh theme to sunaku
+      lineinfile:
+        path: "{{ ansible_env.HOME }}/.zshrc"
+        regexp: '^ZSH_THEME='
+        line: 'ZSH_THEME="sunaku"'
+      become: false
+
+    - name: Configure NVM
+      blockinfile:
+        path: "{{ ansible_env.HOME }}/.zshrc"
+        block: |
+          export NVM_DIR="$HOME/.nvm"
+          [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+          [ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"
+
+    - name: Install NVM
+      shell: curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/{{ nvm_version }}/install.sh | bash
+      args:
+        creates: "{{ ansible_env.HOME }}/.nvm"
+      become: false
+
+    - name: Install NodeJS via NVM
+      shell: |
+        export NVM_DIR="$HOME/.nvm"
+        [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+        nvm install {{ node_version }}
+      become: false
+
+    - name: Install PNPM
+      shell: curl -fsSL https://get.pnpm.io/install.sh | sh -
+      args:
+        creates: "{{ pnpm_home }}"
+      become: false
+
+    - name: Configure PNPM in PATH
+      blockinfile:
+        path: "{{ ansible_env.HOME }}/.zshrc"
+        block: |
+          export PNPM_HOME="{{ pnpm_home }}"
+          case ":$PATH:" in
+            *":$PNPM_HOME:"*) ;;
+            *) export PATH="$PNPM_HOME:$PATH" ;;
+          esac
+
+    - name: Install SDKMAN
+      shell: curl -s "https://get.sdkman.io" | bash
+      args:
+        creates: "{{ sdkman_dir }}"
+      become: false
+
+    - name: Configure SDKMAN
+      blockinfile:
+        path: "{{ ansible_env.HOME }}/.zshrc"
+        block: |
+          export SDKMAN_DIR="$HOME/.sdkman"
+          [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"
+
+    - name: Install Java and Gradle via SDKMAN
+      shell: |
+        source "$HOME/.sdkman/bin/sdkman-init.sh"
+        sdk install java 21.0.8-tem
+        sdk install gradle
+      become: false
+
+    - name: Manage ~/.zsh_aliases
+      copy:
+        dest: "{{ ansible_env.HOME }}/.zsh_aliases"
+        content: |
+          # Custom aliases
+          alias dsize='ncdu'
+          alias fz='fzf'
+          alias rg='rg --smart-case --hidden --glob "!.git/*"'
+          alias f='fd --hidden --exclude .git'
+          alias c='bat --style=plain --paging=never'
+          alias ls='exa --group-directories-first'
+          alias ll='exa -l --group-directories-first'
+          alias la='exa -la --group-directories-first'
+        owner: "{{ ansible_env.USER }}"
+        group: "{{ ansible_env.USER }}"
+        mode: '0644'
+  
+    - name: Ensure .zshrc sources ~/.zsh_aliases
+      lineinfile:
+        path: "{{ ansible_env.HOME }}/.zshrc"
+        line: '[[ -f "$HOME/.zsh_aliases" ]] && source "$HOME/.zsh_aliases"'
+        create: yes
+        state: present
